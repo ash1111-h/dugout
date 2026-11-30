@@ -92,6 +92,12 @@ jobs:
           node tests/cloud_stub_test.js
           node tests/locked_and_share_test.js "$RUNNER_TEMP/share-shots"
 
+      - name: Career Path data and game
+        shell: bash
+        run: |
+          python3 tools/build_career.py && git diff --exit-code data/career
+          node tests/career_test.js "$RUNNER_TEMP/career-shots"
+
       - name: Upload browser screenshots
         if: always()
         uses: actions/upload-artifact@v4

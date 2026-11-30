@@ -24,7 +24,7 @@ const PAGES = [['football', 'Huddle', '🏈', 'Football', 'Touchdown'], ['basket
       check(`[${label}] loads with no JS errors`, errors.length === 0, errors.join(' | '));
       check(`[${label}] title and heading`, (await page.title()) === title && (await page.textContent('h1')) === title);
       const links = await page.locator('nav.sports a').allTextContents();
-      check(`[${label}] sport switcher shows all three, current page marked`, links.length === 3 && (await page.locator('nav.sports a[aria-current="page"]').textContent()).includes(sportWord), links.join(' | '));
+      check(`[${label}] sport switcher shows the three games and Career Path, current page marked`, links.length === 4 && (await page.locator('nav.sports a[aria-current="page"]').textContent()).includes(sportWord), links.join(' | '));
       check(`[${label}] account panel present and uses the sport tables`, (await page.locator('#acct').count()) === 1 && (await page.content()).includes("dugout_sport_results") && !(await page.content()).includes('dugout_daily_results'));
       check(`[${label}] no baseball wording on the page`, !/baseball|MLB|Lahman|innings|dugout|safe at home|plate/i.test((await page.evaluate(() => document.body.innerText)).replace('⚾ Baseball', '')));
       const ov = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth }));
@@ -58,7 +58,7 @@ const PAGES = [['football', 'Huddle', '🏈', 'Football', 'Touchdown'], ['basket
   const ctx = await browser.newContext(); await ctx.route(/cdn\.jsdelivr\.net|supabase\.co/, r => r.abort());
   const page = await ctx.newPage(); await page.goto('file://' + path.join(root, 'index.html'));
   const hrefs = await page.locator('nav.sports a').evaluateAll(a => a.map(x => x.getAttribute('href')));
-  check('[baseball] switcher links to the other two pages', hrefs.join() === 'index.html,football.html,basketball.html', hrefs.join());
+  check('[baseball] switcher links to the other games and Career Path', hrefs.join() === 'index.html,football.html,basketball.html,career.html', hrefs.join());
   await page.click('nav.sports a[href="football.html"]'); await page.waitForSelector('#top .card.start');
   check('[baseball->football] navigation works', (await page.title()) === 'Huddle');
   await browser.close();
