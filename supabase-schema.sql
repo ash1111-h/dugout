@@ -246,3 +246,29 @@ grant execute on function public.dugout_delete_my_account() to authenticated;
 -- dugout_popular_picks(p_sport, p_puzzle_date) (needs the caller to have a result for that puzzle and 3+ solvers),
 -- dugout_my_dugout() (record + favorites as jsonb), and dugout_delete_my_account() extended to clear everything.
 -- Full SQL: Supabase migrations dugout_path_picks_and_my_dugout, dugout_path_picks_policy_fix, dugout_path_picks_cap_trigger.
+
+
+-- ===== Saved routes (applied to the live project 2026-12-05, migration dugout_result_routes) =====
+-- route jsonb on dugout_daily_results and dugout_sport_results: the packed guess log of the finished game (max 6 entries).
+-- dugout_results_keep_first / dugout_sport_results_keep_first now keep every column of the first write, except that an
+-- empty route may be filled in once. Existing daily results were backfilled from dugout_daily_saves.
+alter table public.dugout_daily_results add column if not exists route jsonb;
+alter table public.dugout_sport_results add column if not exists route jsonb;
+alter table public.dugout_daily_results add constraint dugout_daily_results_route_ck
+  check (route is null or (jsonb_typeof(route) = 'array' and jsonb_array_length(route) <= 6 and octet_length(route::text) <= 1500));
+alter table public.dugout_sport_results add constraint dugout_sport_results_route_ck
+  check (route is null or (jsonb_typeof(route) = 'array' and jsonb_array_length(route) <= 6 and octet_length(route::text) <= 1500));
+create or replace function public.dugout_results_keep_first() returns trigger language plpgsql set search_path to '' as $$
+begin
+  new.user_id := old.user_id; new.puzzle_date := old.puzzle_date; new.guesses_used := old.guesses_used;
+  new.hints := old.hints; new.won := old.won; new.completed_at := old.completed_at;
+  if old.route is not null then new.route := old.route; end if;
+  return new;
+end $$;
+create or replace function public.dugout_sport_results_keep_first() returns trigger language plpgsql set search_path to '' as $$
+begin
+  new.user_id := old.user_id; new.sport := old.sport; new.puzzle_date := old.puzzle_date; new.guesses_used := old.guesses_used;
+  new.hints := old.hints; new.won := old.won; new.completed_at := old.completed_at;
+  if old.route is not null then new.route := old.route; end if;
+  return new;
+end $$;

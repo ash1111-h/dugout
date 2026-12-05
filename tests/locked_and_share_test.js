@@ -23,7 +23,18 @@ let failed = 0; const check = (n, ok, d = '') => { if (!ok) failed++; console.lo
     const opt = await page.locator('#arch option[value="2026-11-23"]').textContent();
     check(`[${key}] menu marks the played day`, /played: \d\/6/.test(opt), opt);
     await page.selectOption('#arch', '2026-11-23'); await page.waitForSelector('#resultBox .result');
-    check(`[${key}] played day shows "Already played", no guess box`, (await page.textContent('#resultBox h2')) === 'Already played' && !(await page.locator('#guessBox').isVisible()));
+    const mids = route.slice(1, -1).map(i => H.P[i].n); const body0 = await page.textContent('body');
+    check(`[${key}] played day shows the route you took, no guess box`, (await page.textContent('#resultBox h2')) !== 'Already played' && mids.every(n => body0.includes(n)) && /own day, so it is final/.test(body0) && !(await page.locator('#guessBox').isVisible()), mids.join(' > '));
+    // days later the finished game is long gone from the daily slot, but the saved route must remain
+    await page.clock.setSystemTime(new Date('2026-11-29T12:00:00-08:00')); await page.reload(); await page.waitForSelector('#top .card.start');
+    await page.selectOption('#arch', '2026-11-23'); await page.waitForSelector('#resultBox .result');
+    const body1 = await page.textContent('body');
+    check(`[${key}] route is still shown days later`, mids.every(n => body1.includes(n)) && !(await page.locator('#guessBox').isVisible()));
+    // a result saved before routes existed (score only) falls back to the plain played view
+    await page.evaluate(() => { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); try { const o = JSON.parse(localStorage.getItem(k)); if (o && o.days) { for (const d of Object.keys(o.days)) delete o.days[d].g; localStorage.setItem(k, JSON.stringify(o)); } } catch (e) { /* not ours */ } } });
+    await page.reload(); await page.waitForSelector('#top .card.start'); await page.selectOption('#arch', '2026-11-23'); await page.waitForSelector('#resultBox .result');
+    check(`[${key}] score-only result still shows "Already played", no guess box`, (await page.textContent('#resultBox h2')) === 'Already played' && !(await page.locator('#guessBox').isVisible()));
+    await page.clock.setSystemTime(new Date('2026-11-24T12:00:00-08:00')); await page.reload(); await page.waitForSelector('#top .card.start');
     // today (11-24) not played yet: playable. Skip it, then on 11-25 the missed 11-24 is replayable from the menu
     await page.clock.setSystemTime(new Date('2026-11-25T12:00:00-08:00')); await page.reload(); await page.waitForSelector('#top .card.start');
     await page.selectOption('#arch', '2026-11-24'); await page.waitForSelector('#top .card.start');

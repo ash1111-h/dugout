@@ -1032,7 +1032,7 @@ async function loadCloudData() {
   const [saveResponse, firstResults] = await Promise.all([
     SB.from('dugout_daily_saves').select('puzzle_date,start_player_id,target_player_id,game_state')
       .eq('user_id', userId).eq('puzzle_date', TODAY).maybeSingle(),
-    SB.from('dugout_daily_results').select('puzzle_date,guesses_used,hints,won')
+    SB.from('dugout_daily_results').select('puzzle_date,guesses_used,hints,won,route')
       .eq('user_id', userId).order('puzzle_date', { ascending: true }).range(0, 499)
   ]);
   if (saveResponse.error) throw saveResponse.error;
@@ -1043,7 +1043,7 @@ async function loadCloudData() {
   let offset = allResults.length;
   while (allResults.length && allResults.length % 500 === 0 && offset < 10000) {
     const { data, error } = await SB.from('dugout_daily_results')
-      .select('puzzle_date,guesses_used,hints,won').eq('user_id', userId)
+      .select('puzzle_date,guesses_used,hints,won,route').eq('user_id', userId)
       .order('puzzle_date', { ascending: true }).range(offset, offset + 499);
     if (error) throw error;
     allResults = allResults.concat(data || []);
@@ -1060,7 +1060,9 @@ async function loadCloudData() {
       h: Number.isSafeInteger(row.hints) && row.hints >= 0 ? Math.min(row.hints, 1000) : 0
     };
     if (!Number.isInteger(remoteDay.r) || remoteDay.r < 0 || remoteDay.r > MAXA) continue;
-    if (isBetterDay(store.days[date], remoteDay)) { store.days[date] = remoteDay; changed = true; }
+    if (Array.isArray(row.route) && row.route.length <= MAXA) remoteDay.g = row.route;
+    if (isBetterDay(store.days[date], remoteDay)) { const keep = store.days[date] && store.days[date].g; store.days[date] = remoteDay; if (!remoteDay.g && keep) remoteDay.g = keep; changed = true; }
+    else if (store.days[date] && !store.days[date].g && remoteDay.g) { store.days[date].g = remoteDay.g; changed = true; }
   }
 
   const remoteRow = saveResponse.data;
@@ -1111,7 +1113,8 @@ async function syncAllResults() {
     user_id: userId, puzzle_date: date,
     guesses_used: store.days[date].r,
     hints: store.days[date].h || 0,
-    won: store.days[date].r > 0
+    won: store.days[date].r > 0,
+    route: store.days[date].g || null
   }));
   for (let i = 0; i < rows.length; i += 250) {
     if (cloud.id !== userId || !cloud.dbReady) return;
@@ -1141,7 +1144,7 @@ function syncBoard() {
     if (!cloud.dbReady || cloud.id !== userId || TODAY !== date) return;
     const { error } = await SB.from('dugout_daily_results').upsert({
       user_id: userId, puzzle_date: date, guesses_used: entry.r,
-      hints: entry.h || 0, won: entry.r > 0
+      hints: entry.h || 0, won: entry.r > 0, route: entry.g || null
     }, { onConflict: 'user_id,puzzle_date' });
     if (error) throw error;
     renderBoard();
@@ -1499,11 +1502,18 @@ function persist() {
   if (G.arch) { store.arch[G.id] = packGame(); save(store); return; }
   if (G.id !== TODAY) return;
   store.daily[G.id] = packGame();
-  if (G.done) store.days[G.id] = { r: G.won ? G.log.length : 0, h: G.hints };
+  if (G.done) store.days[G.id] = { r: G.won ? G.log.length : 0, h: G.hints, g: packLog(G.log) };
   save(store); syncGame(); if (G.done) syncBoard();
+}
+// Older results saved only the score. Where the finished game is still stored (today and yesterday), copy its route into the result.
+function backfillRoutes() {
+  let ch = false;
+  for (const ds of Object.keys(store.daily)) { const d = store.days[ds], sv = store.daily[ds]; if (d && !d.g && sv && sv.done && Array.isArray(sv.log)) { d.g = sv.log; ch = true; } }
+  if (ch) save(store);
 }
 function startDaily(ds) {
   ds = ds || TODAY;
+  backfillRoutes();
   const pz = dailyPuzzleFor(ds);
   if (!pz) {
     G = null;
@@ -1517,7 +1527,12 @@ function startDaily(ds) {
   }
   newGame('daily', pz, ds, ds !== TODAY);
   // A day you already played on its own day (this device or, when signed in, any device) is final: show the result, not a fresh replay.
-  if (ds !== TODAY && store.days[ds]) { const d = store.days[ds]; G.locked = true; G.done = true; G.won = d.r > 0; G.hints = d.h; render(); return; }
+  if (ds !== TODAY && store.days[ds]) {
+    const d = store.days[ds], ck = d.g ? unpackLog(d.g, pz.start, pz.target) : null;
+    // With the saved route, show the finished game exactly as it was played. It is final: finished games take no guesses.
+    if (ck && ck.won === (d.r > 0)) { G.log = ck.log; G.hints = d.h || 0; G.done = true; G.won = ck.won; G.final = true; render(); return; }
+    G.locked = true; G.done = true; G.won = d.r > 0; G.hints = d.h; render(); return;
+  }
   const bucket = ds === TODAY ? store.daily : store.arch;
   const rawSave = bucket[ds];
   const sv = matchSaved(rawSave, pz.start, pz.target);
@@ -1707,6 +1722,7 @@ function render() {
     let foot = '';
     if (G.mode === 'daily' && !G.arch) foot = '<div class="route" id="nextIn">Next daily puzzle in ' + countdown() + ' (midnight Pacific).</div>';
     if (G.arch) foot = '<div class="route">Archive puzzles do not count toward streaks or the leaderboard.</div>';
+    if (G.final) foot = '<div class="route">You played this puzzle on its own day, so it is final. This is the route you took. The Puzzle menu is for days you missed.</div>';
     if (G.mode === 'free' && run > 1) foot = '<div class="route">Run: ' + run + ' puzzles in a row.</div>';
     const popHtml = (G.mode === 'daily' && !G.arch) ? '<div class="popbox" id="popBox"></div>' : '';
     rb.innerHTML = '<div class="result ' + (G.won ? 'win' : 'loss') + '"><h2>' + (G.won ? TERMS.win : TERMS.loss) + '</h2>' +
